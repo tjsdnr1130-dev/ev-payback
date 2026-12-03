@@ -45,7 +45,9 @@ canvas{width:100%;height:260px}
 
 <div class="grid">
 <div class="box"><h2>① 차값</h2>
-<div id="g1"></div></div>
+<div class="f"><label>구매 구분<small>신차는 부가세 뺀 금액에 7%</small></label><select id="kind" style="padding:5px;border:1px solid var(--bd);border-radius:6px;background:transparent;color:var(--fg)"><option value="new">신차</option><option value="used">중고</option></select></div>
+<div id="g1"></div>
+<div class="f" style="background:rgba(127,127,127,.08);border-radius:6px;padding:6px"><label>취득세 (자동 계산)<small id="taxnote"></small></label><b id="taxv" style="text-align:right"></b></div></div>
 <div class="box"><h2>② 출퇴근</h2>
 <div id="g2"></div></div>
 <div class="box"><h2>③ 기존 디젤차</h2>
@@ -70,7 +72,8 @@ const F=[
  ['g1','price','신차(또는 중고) 구매가','만원',4999,0,9000,10],
  ['g1','sub','보조금 (국비+지방비)','만원, 중고는 0',255,0,800,5],
  ['g1','sell','기존차 판매가','만원',1500,0,4000,50],
- ['g1','tax','취득세·부대비용','만원, 제외하려면 0',210,0,600,10],
+ ['g1','taxdc','EV 취득세 감면 한도','만원 (2026년 140, 2027년~ 70)',70,0,140,10],
+ ['g1','etc','기타 부대비용','만원 (공채·번호판·탁송 등)',10,0,100,5],
  ['g2','oneway','편도 거리','km',110,10,250,5],
  ['g2','days','주당 출근일','일',5,1,7,1],
  ['g2','weeks','연간 출근 주','주 (풀 52 / 실 48)',48,20,52,1],
@@ -86,7 +89,7 @@ const F=[
  ['g5','maint','디젤 정비비가 더 드는 금액','만원/년 (EV가 덜 드는 만큼)',0,-100,400,10],
 ];
 const D={};F.forEach(f=>D[f[1]]=f[4]);
-const S={...D};
+const S={...D,kind:'new'};
 const $=id=>document.getElementById(id);
 const fmt=(x,d=0)=>Number(x).toLocaleString('ko-KR',{maximumFractionDigits:d,minimumFractionDigits:d});
 F.forEach(([g,k,l,u,v,mn,mx,st])=>{
@@ -97,12 +100,13 @@ F.forEach(([g,k,l,u,v,mn,mx,st])=>{
  n.oninput=()=>{S[k]=+n.value;r.value=n.value;calc()};
  r.oninput=()=>{S[k]=+r.value;n.value=r.value;calc()};
 });
-function setVals(o){Object.assign(S,o);for(const k in o){$('n_'+k).value=o[k];$('r_'+k).value=o[k]}calc()}
+function setVals(o){Object.assign(S,o);for(const k in o){if(k==='kind'){$('kind').value=o[k];continue}$('n_'+k).value=o[k];$('r_'+k).value=o[k]}calc()}
+$('kind').onchange=e=>{S.kind=e.target.value;calc()};
 document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{
  const p=b.dataset.p;
- if(p==='new')setVals({price:4999,sub:255,tax:210});
- if(p==='used')setVals({price:3500,sub:0,tax:0,eff:5.3});
- if(p==='reset')setVals({...D});
+ if(p==='new')setVals({kind:'new',price:4999,sub:255});
+ if(p==='used')setVals({kind:'used',price:3500,sub:0,eff:5.3});
+ if(p==='reset')setVals({...D,kind:'new'});
 });
 function model(s){
  const km=s.oneway*2;
@@ -110,16 +114,20 @@ function model(s){
  const eElec=km/s.eff*(1-s.free/100)*s.kwh, eToll=s.toll*2*(1-s.tolldc/100);
  const trips=s.days*s.weeks;               // 연간 왕복
  const yearSave=((dFuel+dToll)-(eElec+eToll))*trips/1e4 + s.allow*12 - s.ins + s.maint; // 만원/년
- const init=s.price-s.sub-s.sell+s.tax;
- return {km,dFuel,dToll,eElec,eToll,trips,yearSave,monthSave:yearSave/12,init,years:init/yearSave,kmYear:km*trips};
+ const base=s.kind==='new'?s.price/1.1:s.price;      // 신차: 부가세 제외 공급가액, 중고: 거래가 기준(근사)
+ const taxRaw=base*0.07, tax=Math.max(taxRaw-s.taxdc,0);
+ const init=s.price-s.sub-s.sell+tax+s.etc;
+ return {km,dFuel,dToll,eElec,eToll,trips,yearSave,monthSave:yearSave/12,init,tax,taxRaw,base,years:init/yearSave,kmYear:km*trips};
 }
 function calc(){
  const m=model(S);
  const ok=m.yearSave>0&&isFinite(m.years);
  const yrs=ok?Math.max(m.years,0):Infinity;
  const start=new Date(2027,5,1);const be=new Date(start);if(ok)be.setMonth(be.getMonth()+Math.round(yrs*12));
+ $('taxv').textContent=fmt(m.tax)+'만';
+ $('taxnote').textContent=`과세표준 ${fmt(m.base)}만 × 7% = ${fmt(m.taxRaw)}만 − 감면 ${fmt(Math.min(S.taxdc,m.taxRaw))}만`;
  $('kpis').innerHTML=[
-  ['초기 추가금',fmt(m.init)+'만','차값 − 보조금 − 기존차 + 부대비용',''],
+  ['초기 추가금',fmt(m.init)+'만','차값 − 보조금 − 기존차 + 취득세 + 부대비용',''],
   ['월 절감액',fmt(m.monthSave,1)+'만','연 '+fmt(m.yearSave)+'만',m.yearSave>0?'good':'bad'],
   ['본전 기간',ok?fmt(yrs,1)+'년':'회수 불가',ok?fmt(yrs*12)+'개월':'절감액이 0 이하',ok?(yrs<=5?'good':yrs>8?'bad':''):'bad'],
   ['본전 시점 주행거리',ok?fmt(yrs*m.kmYear/1e4,1)+'만km':'-','연 '+fmt(m.kmYear/1e4,1)+'만km 주행',''],
