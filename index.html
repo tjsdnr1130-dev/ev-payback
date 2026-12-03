@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>전기차 전환 본전 계산기</title>
+<style>
+:root{--fg:var(--foreground,#1a1a1a);--mu:var(--muted-foreground,#666);--bd:var(--border,#ddd);--pr:var(--primary,#2563eb);--cd:var(--card,#fff)}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Malgun Gothic",sans-serif;color:var(--fg);background:transparent;font-size:14px}
+.wrap{max-width:1000px;margin:0 auto;padding:12px}
+h1{font-size:18px;margin:0 0 4px}
+.sub{color:var(--mu);font-size:12px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+.box{border:1px solid var(--bd);border-radius:10px;padding:12px;background:var(--cd)}
+.box h2{font-size:14px;margin:0 0 8px}
+.f{display:grid;grid-template-columns:1fr 92px;gap:6px;align-items:center;margin:6px 0}
+.f label{font-size:13px}
+.f small{color:var(--mu);display:block;font-size:11px}
+.f input{width:100%;padding:5px 6px;border:1px solid var(--bd);border-radius:6px;font-size:13px;text-align:right;background:transparent;color:var(--fg)}
+input[type=range]{grid-column:1/3;width:100%;accent-color:var(--pr)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+.k{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--cd)}
+.k .l{font-size:12px;color:var(--mu)}
+.k .v{font-size:22px;font-weight:700;margin-top:2px}
+.k .n{font-size:11px;color:var(--mu)}
+.good{color:#16a34a}.bad{color:#dc2626}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{border-bottom:1px solid var(--bd);padding:5px 6px;text-align:right}
+td:first-child,th:first-child{text-align:left}
+canvas{width:100%;height:260px}
+.btn{border:1px solid var(--bd);background:transparent;color:var(--fg);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>디젤 → 전기차 전환 본전 계산기</h1>
+<div class="sub">금액 단위는 만원(유류비·톨비·전기요금만 원). 값을 바꾸면 바로 다시 계산합니다. 2026-12 기준 기본값.</div>
+<div class="row">
+<button class="btn" data-p="new">신차 프리미엄 RWD</button>
+<button class="btn" data-p="used">중고 모델Y 3,500</button>
+<button class="btn" data-p="reset">기본값으로</button>
+</div>
+
+<div class="grid">
+<div class="box"><h2>① 차값</h2>
+<div id="g1"></div></div>
+<div class="box"><h2>② 출퇴근</h2>
+<div id="g2"></div></div>
+<div class="box"><h2>③ 기존 디젤차</h2>
+<div id="g3"></div></div>
+<div class="box"><h2>④ 전기차</h2>
+<div id="g4"></div></div>
+<div class="box"><h2>⑤ 기타 월·연 비용</h2>
+<div id="g5"></div></div>
+</div>
+
+<div class="kpis" id="kpis"></div>
+
+<div class="grid">
+<div class="box"><h2>누적 절감액 vs 초기 추가금</h2><canvas id="cv" width="900" height="260"></canvas></div>
+<div class="box"><h2>왕복 1회 운행비</h2><table id="trip"></table>
+<h2 style="margin-top:12px">회사 무료 충전 비율별 본전</h2><table id="sens"></table></div>
+</div>
+</div>
+
+<script>
+const F=[
+ ['g1','price','신차(또는 중고) 구매가','만원',4999,0,9000,10],
+ ['g1','sub','보조금 (국비+지방비)','만원, 중고는 0',255,0,800,5],
+ ['g1','sell','기존차 판매가','만원',1500,0,4000,50],
+ ['g1','tax','취득세·부대비용','만원, 제외하려면 0',210,0,600,10],
+ ['g2','oneway','편도 거리','km',110,10,250,5],
+ ['g2','days','주당 출근일','일',5,1,7,1],
+ ['g2','weeks','연간 출근 주','주 (풀 52 / 실 48)',48,20,52,1],
+ ['g2','toll','편도 톨비(정가)','원',5700,0,15000,100],
+ ['g3','kmpl','디젤 연비','km/L',19.5,5,30,0.5],
+ ['g3','fuel','경유 가격','원/L',1800,1000,2500,10],
+ ['g4','eff','전비','km/kWh',5.5,3,8,0.1],
+ ['g4','kwh','집 충전 단가','원/kWh',250,0,500,5],
+ ['g4','free','회사 무료 충전 비율','%',50,0,100,5],
+ ['g4','tolldc','EV 톨비 할인율','%',20,0,50,5],
+ ['g5','allow','용돈 추가 절감','만원/월',0,0,50,1],
+ ['g5','ins','EV 보험료 추가','만원/년',0,-100,200,5],
+ ['g5','maint','디젤 정비비가 더 드는 금액','만원/년 (EV가 덜 드는 만큼)',0,-100,400,10],
+];
+const D={};F.forEach(f=>D[f[1]]=f[4]);
+const S={...D};
+const $=id=>document.getElementById(id);
+const fmt=(x,d=0)=>Number(x).toLocaleString('ko-KR',{maximumFractionDigits:d,minimumFractionDigits:d});
+F.forEach(([g,k,l,u,v,mn,mx,st])=>{
+ const w=document.createElement('div');w.className='f';
+ w.innerHTML=`<label>${l}<small>${u}</small></label><input type="number" id="n_${k}" step="${st}" value="${v}"><input type="range" id="r_${k}" min="${mn}" max="${mx}" step="${st}" value="${v}">`;
+ $(g).appendChild(w);
+ const n=w.querySelector('#n_'+k),r=w.querySelector('#r_'+k);
+ n.oninput=()=>{S[k]=+n.value;r.value=n.value;calc()};
+ r.oninput=()=>{S[k]=+r.value;n.value=r.value;calc()};
+});
+function setVals(o){Object.assign(S,o);for(const k in o){$('n_'+k).value=o[k];$('r_'+k).value=o[k]}calc()}
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{
+ const p=b.dataset.p;
+ if(p==='new')setVals({price:4999,sub:255,tax:210});
+ if(p==='used')setVals({price:3500,sub:0,tax:0,eff:5.3});
+ if(p==='reset')setVals({...D});
+});
+function model(s){
+ const km=s.oneway*2;
+ const dFuel=km/s.kmpl*s.fuel, dToll=s.toll*2;
+ const eElec=km/s.eff*(1-s.free/100)*s.kwh, eToll=s.toll*2*(1-s.tolldc/100);
+ const trips=s.days*s.weeks;               // 연간 왕복
+ const yearSave=((dFuel+dToll)-(eElec+eToll))*trips/1e4 + s.allow*12 - s.ins + s.maint; // 만원/년
+ const init=s.price-s.sub-s.sell+s.tax;
+ return {km,dFuel,dToll,eElec,eToll,trips,yearSave,monthSave:yearSave/12,init,years:init/yearSave,kmYear:km*trips};
+}
+function calc(){
+ const m=model(S);
+ const ok=m.yearSave>0&&isFinite(m.years);
+ const yrs=ok?Math.max(m.years,0):Infinity;
+ const start=new Date(2027,5,1);const be=new Date(start);if(ok)be.setMonth(be.getMonth()+Math.round(yrs*12));
+ $('kpis').innerHTML=[
+  ['초기 추가금',fmt(m.init)+'만','차값 − 보조금 − 기존차 + 부대비용',''],
+  ['월 절감액',fmt(m.monthSave,1)+'만','연 '+fmt(m.yearSave)+'만',m.yearSave>0?'good':'bad'],
+  ['본전 기간',ok?fmt(yrs,1)+'년':'회수 불가',ok?fmt(yrs*12)+'개월':'절감액이 0 이하',ok?(yrs<=5?'good':yrs>8?'bad':''):'bad'],
+  ['본전 시점 주행거리',ok?fmt(yrs*m.kmYear/1e4,1)+'만km':'-','연 '+fmt(m.kmYear/1e4,1)+'만km 주행',''],
+  ['본전 도달 시기',ok?be.getFullYear()+'년 '+(be.getMonth()+1)+'월':'-','2027년 6월 인도 기준','']
+ ].map(([l,v,n,c])=>`<div class="k"><div class="l">${l}</div><div class="v ${c}">${v}</div><div class="n">${n}</div></div>`).join('');
+ $('trip').innerHTML=`<tr><th></th><th>디젤</th><th>전기차</th></tr>
+ <tr><td>연료·전기</td><td>${fmt(m.dFuel)}원</td><td>${fmt(m.eElec)}원</td></tr>
+ <tr><td>톨비</td><td>${fmt(m.dToll)}원</td><td>${fmt(m.eToll)}원</td></tr>
+ <tr><td><b>합계</b></td><td><b>${fmt(m.dFuel+m.dToll)}원</b></td><td><b>${fmt(m.eElec+m.eToll)}원</b></td></tr>
+ <tr><td>월 운행비</td><td>${fmt((m.dFuel+m.dToll)*m.trips/12/1e4,1)}만</td><td>${fmt((m.eElec+m.eToll)*m.trips/12/1e4,1)}만</td></tr>`;
+ $('sens').innerHTML='<tr><th>무료 충전</th><th>월 절감</th><th>본전</th></tr>'+[0,25,50,75,80,100].map(p=>{
+  const x=model({...S,free:p});const y=x.yearSave>0?fmt(x.init/x.yearSave,1)+'년':'불가';
+  return `<tr${p==S.free?' style="font-weight:700"':''}><td>${p}%</td><td>${fmt(x.monthSave,1)}만</td><td>${y}</td></tr>`}).join('');
+ draw(m);
+}
+function draw(m){
+ const c=$('cv'),x=c.getContext('2d'),W=c.width,H=c.height,P=40;
+ x.clearRect(0,0,W,H);
+ const cs=getComputedStyle(document.body);const fg=cs.color;
+ const N=10,maxV=Math.max(m.init*1.2,m.yearSave*N,1);
+ const X=t=>P+(W-P-10)*t/N,Y=v=>H-25-(H-40)*Math.max(v,0)/maxV;
+ x.font='12px sans-serif';x.fillStyle=fg;x.strokeStyle='rgba(128,128,128,.3)';
+ for(let i=0;i<=N;i++){x.beginPath();x.moveTo(X(i),10);x.lineTo(X(i),H-25);x.stroke();x.fillText(i+'년',X(i)-8,H-8)}
+ x.fillText(fmt(maxV)+'만',2,14);
+ x.strokeStyle='#dc2626';x.lineWidth=2;x.setLineDash([6,4]);x.beginPath();x.moveTo(X(0),Y(m.init));x.lineTo(X(N),Y(m.init));x.stroke();x.setLineDash([]);
+ x.fillStyle='#dc2626';x.fillText('초기 추가금 '+fmt(m.init)+'만',X(0)+4,Y(m.init)-6);
+ x.strokeStyle='#16a34a';x.beginPath();x.moveTo(X(0),Y(0));x.lineTo(X(N),Y(m.yearSave*N));x.stroke();
+ x.fillStyle='#16a34a';x.fillText('누적 절감',X(N)-60,Y(m.yearSave*N)+16);
+ if(m.yearSave>0&&m.init/m.yearSave<=N){const t=m.init/m.yearSave;x.beginPath();x.arc(X(t),Y(m.init),5,0,7);x.fill();x.fillText(fmt(t,1)+'년',X(t)+6,Y(m.init)+16)}
+}
+calc();
+</script>
+</body>
+</html>
